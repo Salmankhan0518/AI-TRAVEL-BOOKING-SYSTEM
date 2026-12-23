@@ -1,0 +1,30 @@
+# Virtual Environment (aapke folder ka exact naam)
+langgraph_env3/
+.venv/
+venv/
+env/
+
+# Environment Variables & API Keys
+.env
+.env.*
+!.env.example
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Databases & Local files (agar aage add karein)
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# VS Code & OS
+.vscode/
+.DS_Store
+Thumbs.db

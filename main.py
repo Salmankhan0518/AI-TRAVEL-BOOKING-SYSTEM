@@ -1,36 +1,32 @@
 import os
-import operator
 from typing import TypedDict, Annotated
-
-import psycopg
+import operator
 from psycopg.rows import dict_row
-from dotenv import load_dotenv
-
+import psycopg
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.postgres import PostgresSaver
-
 from langchain_core.messages import (
     AnyMessage,
     HumanMessage,
     AIMessage,
     SystemMessage,
 )
+
 from langchain_groq import ChatGroq
 
 from tools.tavily_tool import tavily_search
 from tools.flight_tool import search_flights
-
+from dotenv import load_dotenv
 load_dotenv()
 
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+# LLM
 llm = ChatGroq(
-    model="openai/gpt-oss-20b"
+    model="openai/gpt-oss-120b"
 )
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    raise ValueError("DATABASE_URL is not set in environment or .env")
-
-
+# State
 class TravelState(TypedDict):
     messages: Annotated[list[AnyMessage], operator.add]
     user_query: str
@@ -39,32 +35,34 @@ class TravelState(TypedDict):
     itinerary: str
     llm_calls: int
 
-
+# Flight Agent
 def flight_agent(state: TravelState):
     query = state["user_query"]
     flight_data = search_flights(query)
     return {
         "flight_results": flight_data,
         "messages": [
-            AIMessage(content="Flight results fetched.")
+            AIMessage(content=f"Flight results fetched")
         ],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        "llm_calls": state.get("llm_calls", 0) + 1
     }
 
-
+# Hotel Agent
 def hotel_agent(state: TravelState):
     query = f"Best hotels for {state['user_query']}"
     hotel_results = tavily_search(query)
+
     return {
         "hotel_results": hotel_results,
         "messages": [
-            AIMessage(content="Hotel information fetched.")
+            AIMessage(content="Hotel information fetched")
         ],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        "llm_calls": state.get("llm_calls", 0) + 1
     }
 
-
+# Itinerary Agent
 def itinerary_agent(state: TravelState):
+
     prompt = f"""
     Create a travel itinerary.
     User Query:
@@ -78,18 +76,21 @@ def itinerary_agent(state: TravelState):
     """
 
     response = llm.invoke([
-        SystemMessage(content="You are an expert travel planner"),
-        HumanMessage(content=prompt),
+        SystemMessage(
+            content="You are an expert travel planner"
+        ),
+        HumanMessage(content=prompt)
     ])
 
     return {
         "itinerary": response.content,
         "messages": [response],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        "llm_calls": state.get("llm_calls", 0) + 1
     }
 
-
+# Final Response Agent
 def final_agent(state: TravelState):
+
     final_prompt = f"""
     Generate final travel response.
 
@@ -104,12 +105,12 @@ def final_agent(state: TravelState):
     """
 
     response = llm.invoke([
-        HumanMessage(content=final_prompt),
+        HumanMessage(content=final_prompt)
     ])
 
     return {
         "messages": [response],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        "llm_calls": state.get("llm_calls", 0) + 1
     }
 
 
@@ -127,41 +128,43 @@ graph.add_edge("itinerary_agent", "final_agent")
 graph.add_edge("final_agent", END)
 
 
-def build_app(conn):
-    checkpointer = PostgresSaver(conn)
-    checkpointer.setup()
-    return graph.compile(checkpointer=checkpointer)
+# Persistent connection so both CLI and Streamlit can share the compiled app
+_conn = psycopg.connect(
+    DATABASE_URL,
+    autocommit=True,
+    prepare_threshold=0,
+    row_factory=dict_row    
+)
+checkpointer = PostgresSaver(_conn)
+checkpointer.setup()
+
+app = graph.compile(checkpointer=checkpointer)
 
 
 if __name__ == "__main__":
     config = {
         "configurable": {
-            "thread_id": "user_aarohi",
+            "thread_id": "user_aarohi"
         }
     }
 
     user_input = input("Enter travel request: ")
 
-    with psycopg.connect(
-        DATABASE_URL,
-        autocommit=True,
-        prepare_threshold=0,
-        row_factory=dict_row,
-    ) as conn:
-        app = build_app(conn)
-
-        result = app.invoke(
-            {
-                "messages": [HumanMessage(content=user_input)],
-                "user_query": user_input,
-                "flight_results": "",
-                "hotel_results": "",
-                "itinerary": "",
-                "llm_calls": 0,
-            },
-            config=config,
-        )
+    result = app.invoke(
+        {
+            "messages": [
+                HumanMessage(content=user_input)
+            ],
+            "user_query": user_input,
+            "flight_results": "",
+            "hotel_results": "",
+            "itinerary": "",
+            "llm_calls": 0
+        },
+        config=config
+    )
 
     print("\nFINAL RESPONSE:\n")
+
     for msg in result["messages"]:
         print(msg.content)
